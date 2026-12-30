@@ -3,11 +3,11 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Greenstone Traffic</title>
+<title>Greenstone Traffic — Getaway</title>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   body {
-    background: #1a1a2e;
+    background: #0d0d1a;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -18,29 +18,60 @@
     overflow: hidden;
   }
   #gameCanvas {
-    border: 3px solid #4a4e69;
+    border: 3px solid #2a2a4a;
     border-radius: 12px;
-    background: #16213e;
-    box-shadow: 0 0 30px rgba(0,0,0,0.5);
+    background: #1a1a2e;
+    box-shadow: 0 0 30px rgba(0,0,0,0.6);
   }
   #hud {
     display: flex;
-    gap: 30px;
+    gap: 24px;
     margin-bottom: 10px;
-    font-size: 18px;
+    font-size: 17px;
     font-weight: bold;
   }
-  #hud span { color: #e94560; }
+  #hud span { color: #ffcc33; }
+  #hud .cop { color: #4a90d9; }
+  #menu {
+    position: absolute;
+    top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    background: rgba(13, 13, 26, 0.97);
+    border: 2px solid #ffcc33;
+    border-radius: 16px;
+    padding: 36px 40px;
+    text-align: center;
+    z-index: 10;
+  }
+  #menu h1 { color: #ffcc33; margin-bottom: 8px; font-size: 26px; }
+  #menu p.sub { color: #888; margin-bottom: 24px; font-size: 14px; }
+  .mode-btn {
+    display: block;
+    width: 100%;
+    background: #1a1a2e;
+    color: #eee;
+    border: 2px solid #4a4e69;
+    padding: 14px 20px;
+    font-size: 16px;
+    border-radius: 10px;
+    cursor: pointer;
+    margin-bottom: 12px;
+    text-align: left;
+    transition: all 0.15s;
+  }
+  .mode-btn:hover { border-color: #ffcc33; background: #252540; }
+  .mode-btn .tag { color: #ffcc33; font-size: 12px; display: block; margin-top: 4px; }
   #overlay {
     position: absolute;
     top: 50%; left: 50%;
     transform: translate(-50%, -50%);
-    background: rgba(22, 33, 62, 0.95);
+    background: rgba(13, 13, 26, 0.95);
     border: 2px solid #e94560;
     border-radius: 16px;
     padding: 40px;
     text-align: center;
     display: none;
+    z-index: 10;
   }
   #overlay h1 { color: #e94560; margin-bottom: 15px; }
   #overlay button {
@@ -59,12 +90,18 @@
 </head>
 <body>
 <div class="container">
-  <div id="hud">Score: <span id="score">0</span> &nbsp; Combo: <span id="combo">0</span> &nbsp; Level: <span id="level">1</span></div>
+  <div id="hud">Score: <span id="score">0</span> &nbsp; Combo: <span id="combo">0</span> &nbsp; Heat: <span class="cop" id="heat">0</span></div>
   <canvas id="gameCanvas" width="400" height="600"></canvas>
+  <div id="menu">
+    <h1>GREENSTONE TRAFFIC</h1>
+    <p class="sub">Getaway driver edition — pick your run</p>
+    <button class="mode-btn" onclick="startMode('getaway')">Getaway Mode<span class="tag">Match three police cars in a row to shake the heat. Crash and you're done.</span></button>
+    <button class="mode-btn" onclick="startMode('freeroam')">Free Roam<span class="tag">Just drive. City streets, no pressure, no matches. Cruise forever.</span></button>
+  </div>
   <div id="overlay">
-    <h1 id="overlayTitle">Game Over</h1>
+    <h1 id="overlayTitle">Busted!</h1>
     <p id="overlayMsg"></p>
-    <button onclick="restart()">Play Again</button>
+    <button onclick="backToMenu()">Back to Menu</button>
   </div>
 </div>
 <script>
@@ -74,66 +111,112 @@ const W = 400, H = 600;
 const ROWS = 8, COLS = 4;
 const CELL_W = W / COLS;
 const CELL_H = 70;
+
+// City palette
+const BUILDING_COLORS = ['#2b2b45', '#333355', '#3a3a5c', '#25253d', '#3d3d60'];
+const ROAD_DARK = '#1a1a2e';
+const STRIPE = 'rgba(255,255,255,0.12)';
+
+// Getaway mode colors (police = blue)
 const COLORS = ['#e94560', '#0f9d58', '#4a90d9', '#f4a261', '#9b5de5'];
 const COLOR_NAMES = ['red', 'green', 'blue', 'yellow', 'purple'];
 
 let grid = [];
-let score = 0, combo = 0, level = 1;
+let score = 0, combo = 0, heat = 0;
 let gameOver = false;
-let playerLane = 1; // 0-3
+let playerLane = 1;
 let scrollOffset = 0;
-let spawnTimer = 0;
 let lastTime = 0;
+let mode = null; // 'getaway' or 'freeroam'
+let buildings = [];
+let cityOffset = 0;
+
+function initBuildings() {
+  buildings = [];
+  for (let i = 0; i < 20; i++) {
+    buildings.push({
+      x: Math.random() * W,
+      w: 30 + Math.random() * 50,
+      h: 80 + Math.random() * 220,
+      color: BUILDING_COLORS[Math.floor(Math.random() * BUILDING_COLORS.length)],
+      windows: Math.floor(Math.random() * 6) + 2
+    });
+  }
+}
 
 function initGrid() {
   grid = [];
   for (let r = 0; r < ROWS; r++) {
     grid.push([]);
-    for (let c = 0; c < COLS; c++) {
-      grid[r].push(null);
-    }
+    for (let c = 0; c < COLS; c++) grid[r].push(null);
   }
-  // Seed some traffic ahead of the player
-  for (let r = 2; r < 6; r++) {
-    for (let c = 0; c < COLS; c++) {
-      if (Math.random() < 0.6) {
-        grid[r][c] = Math.floor(Math.random() * COLORS.length);
+  if (mode === 'getaway') {
+    for (let r = 2; r < 6; r++) {
+      for (let c = 0; c < COLS; c++) {
+        if (Math.random() < 0.6) grid[r][c] = Math.floor(Math.random() * COLORS.length);
       }
     }
   }
 }
 
 function spawnRow() {
+  if (mode !== 'getaway') { scrollOffset = 0; return; }
   const row = [];
   for (let c = 0; c < COLS; c++) {
     row.push(Math.random() < 0.7 ? Math.floor(Math.random() * COLORS.length) : null);
   }
-  // Guarantee at least one car in the row
   if (row.every(x => x === null)) row[Math.floor(Math.random() * COLS)] = Math.floor(Math.random() * COLORS.length);
   grid.shift();
   grid.push(row);
   scrollOffset = 0;
 }
 
-function drawCar(x, y, colorIdx, isPlayer) {
+function drawBuilding(b, y) {
+  ctx.fillStyle = b.color;
+  ctx.fillRect(b.x, y, b.w, b.h);
+  // windows
+  ctx.fillStyle = 'rgba(255, 220, 100, 0.35)';
+  const cols = Math.floor(b.w / 10);
+  const rows = Math.floor(b.h / 14);
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      if (Math.random() > 0.4) {
+        ctx.fillRect(b.x + 4 + c * 10, y + 6 + r * 14, 5, 7);
+      }
+    }
+  }
+}
+
+function drawCar(x, y, colorIdx, isPlayer, isCop) {
   const cx = x * CELL_W + CELL_W / 2;
   const cy = y * CELL_H + CELL_H / 2 + 10;
   ctx.save();
   ctx.translate(cx, cy);
-  // Body
-  ctx.fillStyle = COLORS[colorIdx];
-  ctx.beginPath();
-  ctx.roundRect(-18, -10, 36, 22, 6);
-  ctx.fill();
-  // Windows
-  ctx.fillStyle = 'rgba(255,255,255,0.3)';
-  ctx.fillRect(-12, -6, 24, 8);
-  // Wheels
-  ctx.fillStyle = '#222';
+  if (isCop) {
+    // police car body
+    ctx.fillStyle = '#1a1a2e';
+    ctx.beginPath();
+    ctx.roundRect(-18, -10, 36, 22, 6);
+    ctx.fill();
+    // light bar
+    ctx.fillStyle = heat > 3 ? '#ff3333' : '#4a90d9';
+    ctx.fillRect(-14, -14, 28, 5);
+    ctx.fillStyle = 'rgba(255,255,255,0.25)';
+    ctx.fillRect(-10, -13, 8, 3);
+    ctx.fillRect(2, -13, 8, 3);
+  } else {
+    ctx.fillStyle = COLORS[colorIdx];
+    ctx.beginPath();
+    ctx.roundRect(-18, -10, 36, 22, 6);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.3)';
+    ctx.fillRect(-12, -6, 24, 8);
+  }
+  // wheels
+  ctx.fillStyle = '#111';
   ctx.fillRect(-16, 10, 8, 5);
   ctx.fillRect(8, 10, 8, 5);
   if (isPlayer) {
-    // Headlights
     ctx.fillStyle = '#ffe066';
     ctx.fillRect(-14, -12, 6, 4);
     ctx.fillRect(8, -12, 6, 4);
@@ -143,8 +226,18 @@ function drawCar(x, y, colorIdx, isPlayer) {
 
 function draw() {
   ctx.clearRect(0, 0, W, H);
-  // Road stripes
-  ctx.strokeStyle = 'rgba(255,255,255,0.15)';
+  // city skyline scrolling
+  cityOffset = (cityOffset + 1.5) % 400;
+  for (let i = 0; i < buildings.length; i++) {
+    const b = buildings[i];
+    let y = (i * 90 + cityOffset) % (H + 300) - 150;
+    drawBuilding(b, y);
+  }
+  // road surface
+  ctx.fillStyle = ROAD_DARK;
+  ctx.fillRect(0, 0, W, H);
+  // road stripes
+  ctx.strokeStyle = STRIPE;
   ctx.lineWidth = 2;
   for (let i = 0; i < 12; i++) {
     const y = (i * 50 + scrollOffset) % (H + 50) - 25;
@@ -153,9 +246,9 @@ function draw() {
     ctx.lineTo(W / 2, y + 25);
     ctx.stroke();
   }
-  // Lane dividers
+  // lane dividers
   for (let c = 1; c < COLS; c++) {
-    ctx.strokeStyle = 'rgba(255,255,255,0.1)';
+    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
     ctx.setLineDash([10, 10]);
     ctx.beginPath();
     ctx.moveTo(c * CELL_W, 0);
@@ -163,32 +256,30 @@ function draw() {
     ctx.stroke();
     ctx.setLineDash([]);
   }
-  // Traffic
+  // traffic
   for (let r = 0; r < ROWS; r++) {
     for (let c = 0; c < COLS; c++) {
       if (grid[r][c] !== null) {
         const y = r * CELL_H - scrollOffset;
         if (y > -CELL_H && y < H) {
-          drawCar(c, r, grid[r][c], false);
+          const isCop = mode === 'getaway' && grid[r][c] === 2; // blue = cop
+          drawCar(c, r, grid[r][c], false, isCop);
         }
       }
     }
   }
-  // Player car (bottom lane area)
-  drawCar(playerLane, ROWS - 1, 0, true);
-  // Player lane highlight
-  ctx.fillStyle = 'rgba(233, 69, 96, 0.1)';
+  // player car
+  drawCar(playerLane, ROWS - 1, 0, true, false);
+  // player lane highlight
+  ctx.fillStyle = mode === 'getaway' ? 'rgba(233, 69, 96, 0.1)' : 'rgba(255, 204, 51, 0.08)';
   ctx.fillRect(playerLane * CELL_W, H - CELL_H, CELL_W, CELL_H);
 }
 
 function checkMatches() {
-  // Check the row just in front of the player (row ROWS-2)
+  if (mode !== 'getaway') return false;
   const checkRow = ROWS - 2;
   const colors = [];
-  for (let c = 0; c < COLS; c++) {
-    colors.push(grid[checkRow][c]);
-  }
-  // Count consecutive same colors
+  for (let c = 0; c < COLS; c++) colors.push(grid[checkRow][c]);
   let best = 1, count = 1, start = 0;
   for (let c = 1; c <= COLS; c++) {
     if (c < COLS && colors[c] === colors[c-1] && colors[c] !== null) {
@@ -205,6 +296,7 @@ function checkMatches() {
   if (best >= 3) {
     combo++;
     score += best * 100 * combo;
+    heat = Math.max(0, heat - 2); // matching cops shakes the heat
     return true;
   }
   combo = 0;
@@ -212,46 +304,56 @@ function checkMatches() {
 }
 
 function gameLoop(ts) {
-  if (gameOver) return;
+  if (gameOver || !mode) return;
   const dt = ts - lastTime;
   lastTime = ts;
-  scrollOffset += 2 + level * 0.5;
+  scrollOffset += 2 + (mode === 'getaway' ? 0.5 : 0);
+  cityOffset += 0.8;
   if (scrollOffset >= CELL_H) {
-    // Advance row
-    const frontRow = grid[ROWS - 2];
-    const hit = frontRow[playerLane] !== null;
-    if (hit) {
-      // Crash into a car in our lane
-      gameOver = true;
-      document.getElementById('overlayTitle').textContent = 'Crashed!';
-      document.getElementById('overlayMsg').textContent = 'Score: ' + score;
-      document.getElementById('overlay').style.display = 'block';
-      return;
+    if (mode === 'getaway') {
+      const frontRow = grid[ROWS - 2];
+      const hit = frontRow[playerLane] !== null;
+      if (hit) {
+        gameOver = true;
+        document.getElementById('overlayTitle').textContent = 'Busted!';
+        document.getElementById('overlayMsg').textContent = 'Score: ' + score + ' | Heat survived: ' + heat;
+        document.getElementById('overlay').style.display = 'block';
+        return;
+      }
+      checkMatches();
+      // heat builds over time in getaway mode
+      heat++;
+      if (heat > 10) {
+        gameOver = true;
+        document.getElementById('overlayTitle').textContent = 'Surrounded!';
+        document.getElementById('overlayMsg').textContent = 'The heat caught up. Score: ' + score;
+        document.getElementById('overlay').style.display = 'block';
+        return;
+      }
+      spawnRow();
+    } else {
+      scrollOffset = 0; // free roam just keeps scrolling smoothly
     }
-    checkMatches();
-    spawnRow();
     document.getElementById('score').textContent = score;
     document.getElementById('combo').textContent = combo;
-    document.getElementById('level').textContent = level;
-    if (score > 0 && score % 2000 === 0) level++;
+    document.getElementById('heat').textContent = heat;
   }
   draw();
   requestAnimationFrame(gameLoop);
 }
 
 document.addEventListener('keydown', e => {
-  if (gameOver) return;
+  if (gameOver || !mode) return;
   if (e.key === 'ArrowLeft' || e.key === 'a') playerLane = Math.max(0, playerLane - 1);
   if (e.key === 'ArrowRight' || e.key === 'd') playerLane = Math.min(COLS - 1, playerLane + 1);
-  if (e.key === 'ArrowUp' && level < 5) { /* reserved */ }
 });
 
-// Touch controls
 let touchStartX = 0;
 canvas.addEventListener('touchstart', e => {
   touchStartX = e.touches[0].clientX;
 });
 canvas.addEventListener('touchend', e => {
+  if (!mode || gameOver) return;
   const dx = e.changedTouches[0].clientX - touchStartX;
   if (Math.abs(dx) > 30) {
     if (dx < 0) playerLane = Math.max(0, playerLane - 1);
@@ -259,21 +361,31 @@ canvas.addEventListener('touchend', e => {
   }
 });
 
-function restart() {
-  score = 0; combo = 0; level = 1; gameOver = false;
-  playerLane = 1; scrollOffset = 0;
+function startMode(m) {
+  mode = m;
+  score = 0; combo = 0; heat = 0; gameOver = false;
+  playerLane = 1; scrollOffset = 0; cityOffset = 0;
+  document.getElementById('menu').style.display = 'none';
+  document.getElementById('overlay').style.display = 'none';
   document.getElementById('score').textContent = 0;
   document.getElementById('combo').textContent = 0;
-  document.getElementById('level').textContent = 1;
-  document.getElementById('overlay').style.display = 'none';
+  document.getElementById('heat').textContent = 0;
+  initBuildings();
   initGrid();
   lastTime = performance.now();
   requestAnimationFrame(gameLoop);
 }
 
-initGrid();
-lastTime = performance.now();
-requestAnimationFrame(gameLoop);
+function backToMenu() {
+  mode = null; gameOver = false;
+  document.getElementById('menu').style.display = 'block';
+  document.getElementById('overlay').style.display = 'none';
+  draw();
+}
+
+// initial draw
+initBuildings();
+draw();
 </script>
 </body>
 </html>
