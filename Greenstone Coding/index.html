@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Greenstone Traffic</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #1a1a2e;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    color: #eee;
+    overflow: hidden;
+  }
+  #gameCanvas {
+    border: 3px solid #4a4e69;
+    border-radius: 12px;
+    background: #16213e;
+    box-shadow: 0 0 30px rgba(0,0,0,0.5);
+  }
+  #hud {
+    display: flex;
+    gap: 30px;
+    margin-bottom: 10px;
+    font-size: 18px;
+    font-weight: bold;
+  }
+  #hud span { color: #e94560; }
+  #overlay {
+    position: absolute;
+    top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    background: rgba(22, 33, 62, 0.95);
+    border: 2px solid #e94560;
+    border-radius: 16px;
+    padding: 40px;
+    text-align: center;
+    display: none;
+  }
+  #overlay h1 { color: #e94560; margin-bottom: 15px; }
+  #overlay button {
+    background: #e94560;
+    color: white;
+    border: none;
+    padding: 12px 30px;
+    font-size: 16px;
+    border-radius: 8px;
+    cursor: pointer;
+    margin-top: 15px;
+  }
+  #overlay button:hover { background: #ff6b6b; }
+  .container { position: relative; }
+</style>
+</head>
+<body>
+<div class="container">
+  <div id="hud">Score: <span id="score">0</span> &nbsp; Combo: <span id="combo">0</span> &nbsp; Level: <span id="level">1</span></div>
+  <canvas id="gameCanvas" width="400" height="600"></canvas>
+  <div id="overlay">
+    <h1 id="overlayTitle">Game Over</h1>
+    <p id="overlayMsg"></p>
+    <button onclick="restart()">Play Again</button>
+  </div>
+</div>
+<script>
+const canvas = document.getElementById('gameCanvas);
+const ctx = canvas.getContext('2d);
+const W = 400, H = 600;
+const ROWS = 8, COLS = 4;
+const CELL_W = W / COLS;
+const CELL_H = 70;
+const COLORS = ['#e94560', '#0f9d58', '#4a90d9', '#f4a261', '#9b5de5'];
+const COLOR_NAMES = ['red', 'green', 'blue', 'yellow', 'purple'];
+
+let grid = [];
+let score = 0, combo = 0, level = 1;
+let gameOver = false;
+let playerLane = 1; // 0-3
+let scrollOffset = 0;
+let spawnTimer = 0;
+let lastTime = 0;
+
+function initGrid() {
+  grid = [];
+  for (let r = 0; r < ROWS; r++) {
+    grid.push([]);
+    for (let c = 0; c < COLS; c++) {
+      grid[r].push(null);
+    }
+  }
+  // Seed some traffic ahead of the player
+  for (let r = 2; r < 6; r++) {
+    for (let c = 0; c < COLS; c++) {
+      if (Math.random() < 0.6) {
+        grid[r][c] = Math.floor(Math.random() * COLORS.length);
+      }
+    }
+  }
+}
+
+function spawnRow() {
+  const row = [];
+  for (let c = 0; c < COLS; c++) {
+    row.push(Math.random() < 0.7 ? Math.floor(Math.random() * COLORS.length) : null);
+  }
+  // Guarantee at least one car in the row
+  if (row.every(x => x === null)) row[Math.floor(Math.random() * COLS)] = Math.floor(Math.random() * COLORS.length);
+  grid.shift();
+  grid.push(row);
+  scrollOffset = 0;
+}
+
+function drawCar(x, y, colorIdx, isPlayer) {
+  const cx = x * CELL_W + CELL_W / 2;
+  const cy = y * CELL_H + CELL_H / 2 + 10;
+  ctx.save();
+  ctx.translate(cx, cy);
+  // Body
+  ctx.fillStyle = COLORS[colorIdx];
+  ctx.beginPath();
+  ctx.roundRect(-18, -10, 36, 22, 6);
+  ctx.fill();
+  // Windows
+  ctx.fillStyle = 'rgba(255,255,255,0.3)';
+  ctx.fillRect(-12, -6, 24, 8);
+  // Wheels
+  ctx.fillStyle = '#222';
+  ctx.fillRect(-16, 10, 8, 5);
+  ctx.fillRect(8, 10, 8, 5);
+  if (isPlayer) {
+    // Headlights
+    ctx.fillStyle = '#ffe066';
+    ctx.fillRect(-14, -12, 6, 4);
+    ctx.fillRect(8, -12, 6, 4);
+  }
+  ctx.restore();
+}
+
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+  // Road stripes
+  ctx.strokeStyle = 'rgba(255,255,255,0.15)';
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 12; i++) {
+    const y = (i * 50 + scrollOffset) % (H + 50) - 25;
+    ctx.beginPath();
+    ctx.moveTo(W / 2, y);
+    ctx.lineTo(W / 2, y + 25);
+    ctx.stroke();
+  }
+  // Lane dividers
+  for (let c = 1; c < COLS; c++) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.1)';
+    ctx.setLineDash([10, 10]);
+    ctx.beginPath();
+    ctx.moveTo(c * CELL_W, 0);
+    ctx.lineTo(c * CELL_W, H);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  // Traffic
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      if (grid[r][c] !== null) {
+        const y = r * CELL_H - scrollOffset;
+        if (y > -CELL_H && y < H) {
+          drawCar(c, r, grid[r][c], false);
+        }
+      }
+    }
+  }
+  // Player car (bottom lane area)
+  drawCar(playerLane, ROWS - 1, 0, true);
+  // Player lane highlight
+  ctx.fillStyle = 'rgba(233, 69, 96, 0.1)';
+  ctx.fillRect(playerLane * CELL_W, H - CELL_H, CELL_W, CELL_H);
+}
+
+function checkMatches() {
+  // Check the row just in front of the player (row ROWS-2)
+  const checkRow = ROWS - 2;
+  const colors = [];
+  for (let c = 0; c < COLS; c++) {
+    colors.push(grid[checkRow][c]);
+  }
+  // Count consecutive same colors
+  let best = 1, count = 1, start = 0;
+  for (let c = 1; c <= COLS; c++) {
+    if (c < COLS && colors[c] === colors[c-1] && colors[c] !== null) {
+      count++;
+    } else {
+      if (count >= 3) {
+        best = Math.max(best, count);
+        for (let k = start; k < c; k++) grid[checkRow][k] = null;
+      }
+      count = 1;
+      start = c;
+    }
+  }
+  if (best >= 3) {
+    combo++;
+    score += best * 100 * combo;
+    return true;
+  }
+  combo = 0;
+  return false;
+}
+
+function gameLoop(ts) {
+  if (gameOver) return;
+  const dt = ts - lastTime;
+  lastTime = ts;
+  scrollOffset += 2 + level * 0.5;
+  if (scrollOffset >= CELL_H) {
+    // Advance row
+    const frontRow = grid[ROWS - 2];
+    const hit = frontRow[playerLane] !== null;
+    if (hit) {
+      // Crash into a car in our lane
+      gameOver = true;
+      document.getElementById('overlayTitle').textContent = 'Crashed!';
+      document.getElementById('overlayMsg').textContent = 'Score: ' + score;
+      document.getElementById('overlay').style.display = 'block';
+      return;
+    }
+    checkMatches();
+    spawnRow();
+    document.getElementById('score').textContent = score;
+    document.getElementById('combo').textContent = combo;
+    document.getElementById('level').textContent = level;
+    if (score > 0 && score % 2000 === 0) level++;
+  }
+  draw();
+  requestAnimationFrame(gameLoop);
+}
+
+document.addEventListener('keydown', e => {
+  if (gameOver) return;
+  if (e.key === 'ArrowLeft' || e.key === 'a') playerLane = Math.max(0, playerLane - 1);
+  if (e.key === 'ArrowRight' || e.key === 'd') playerLane = Math.min(COLS - 1, playerLane + 1);
+  if (e.key === 'ArrowUp' && level < 5) { /* reserved */ }
+});
+
+// Touch controls
+let touchStartX = 0;
+canvas.addEventListener('touchstart', e => {
+  touchStartX = e.touches[0].clientX;
+});
+canvas.addEventListener('touchend', e => {
+  const dx = e.changedTouches[0].clientX - touchStartX;
+  if (Math.abs(dx) > 30) {
+    if (dx < 0) playerLane = Math.max(0, playerLane - 1);
+    else playerLane = Math.min(COLS - 1, playerLane + 1);
+  }
+});
+
+function restart() {
+  score = 0; combo = 0; level = 1; gameOver = false;
+  playerLane = 1; scrollOffset = 0;
+  document.getElementById('score').textContent = 0;
+  document.getElementById('combo').textContent = 0;
+  document.getElementById('level').textContent = 1;
+  document.getElementById('overlay').style.display = 'none';
+  initGrid();
+  lastTime = performance.now();
+  requestAnimationFrame(gameLoop);
+}
+
+initGrid();
+lastTime = performance.now();
+requestAnimationFrame(gameLoop);
+</script>
+</body>
+</html>
